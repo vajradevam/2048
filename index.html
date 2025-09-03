@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2048 Game</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            touch-action: none; /* Prevents scrolling on touch devices */
+        }
+
+        /* Base styles for tiles */
+        .tile {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            border-radius: 0.5rem;
+            position: absolute;
+            /* Animate position, transform, and color changes */
+            transition: top 0.15s ease-in-out, left 0.15s ease-in-out, transform 0.15s ease-in-out, background-color 0.15s ease-in-out;
+            transform: scale(1);
+        }
+
+        /* Animation for new tiles appearing */
+        .tile-new {
+            animation: appear 0.2s ease-in-out;
+        }
+
+        @keyframes appear {
+            0% {
+                transform: scale(0);
+                opacity: 0;
+            }
+            100% {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+        
+        /* Animation for merged tiles */
+        .tile-merged {
+            animation: pop 0.2s ease-in-out;
+            z-index: 20; /* Ensure merged tile is on top */
+        }
+
+        @keyframes pop {
+            0% {
+                transform: scale(1);
+            }
+            50% {
+                transform: scale(1.2);
+            }
+            100% {
+                transform: scale(1);
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-white flex items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-md mx-auto">
+        <!-- Header -->
+        <header class="flex justify-between items-center mb-4">
+            <div>
+                <h1 class="text-5xl font-black text-white">2048</h1>
+                <p class="text-slate-400">Join the numbers and get to the <strong>2048 tile!</strong></p>
+            </div>
+            <button id="restart-button" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-2 px-4 rounded-lg transition-colors">
+                New Game
+            </button>
+        </header>
+
+        <!-- Scoreboard and Next Tile -->
+        <div class="flex justify-between items-start mb-4 space-x-2">
+            <div class="bg-slate-800 p-3 rounded-lg text-center flex-1">
+                <span class="text-slate-400 text-sm font-bold uppercase">Score</span>
+                <div id="score" class="text-2xl font-bold">0</div>
+            </div>
+            <div class="bg-slate-800 p-3 rounded-lg text-center flex-1">
+                <span class="text-slate-400 text-sm font-bold uppercase">Best</span>
+                <div id="high-score" class="text-2xl font-bold">0</div>
+            </div>
+            <div class="bg-slate-800 p-3 rounded-lg text-center">
+                <span class="text-slate-400 text-sm font-bold uppercase">Next</span>
+                <div id="next-tile-container" class="w-12 h-12 mt-1 mx-auto flex items-center justify-center rounded-md text-2xl font-bold">
+                    <!-- Next tile will be rendered here by JS -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Game Board -->
+        <div id="game-container" class="relative">
+            <!-- Overlay for Messages -->
+            <div id="game-message-overlay" class="absolute inset-0 z-30 flex-col items-center justify-center rounded-lg text-center hidden" style="background-color: rgba(23, 37, 84, 0.8);">
+                <h2 id="game-message-title" class="text-5xl font-black">Game Over!</h2>
+                <p id="game-message-subtitle" class="mt-2 mb-4 text-slate-300">You scored <span id="final-score">0</span>. Try again!</p>
+                <button id="try-again-button" class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 px-6 rounded-lg text-lg transition-colors">
+                    Try Again
+                </button>
+            </div>
+
+            <!-- Grid Background -->
+            <div id="grid-background" class="grid grid-cols-4 grid-rows-4 gap-3 bg-slate-700 p-3 rounded-lg">
+                <!-- Grid cells are created dynamically by JS -->
+            </div>
+            <!-- Tiles Container - Note: no padding here, it's an overlay -->
+            <div id="tile-container" class="absolute top-0 left-0 w-full h-full">
+                 <!-- Tiles are dynamically added here -->
+            </div>
+        </div>
+         <footer class="text-center mt-4 text-slate-500 text-sm">
+            <p><strong>How to play:</strong> Use your <strong>arrow keys</strong> or <strong>swipe</strong> to move the tiles. When two tiles with the same number touch, they <strong>merge into one!</strong></p>
+        </footer>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // DOM Elements
+            const gridBackground = document.getElementById('grid-background');
+            const tileContainer = document.getElementById('tile-container');
+            const scoreEl = document.getElementById('score');
+            const highScoreEl = document.getElementById('high-score');
+            const nextTileContainer = document.getElementById('next-tile-container');
+            const restartButton = document.getElementById('restart-button');
+            const tryAgainButton = document.getElementById('try-again-button');
+            const messageOverlay = document.getElementById('game-message-overlay');
+            const messageTitle = document.getElementById('game-message-title');
+            const messageSubtitle = document.getElementById('game-message-subtitle');
+            
+            // Game Constants
+            const GRID_SIZE = 4;
+            const HIGH_SCORE_KEY = '2048-highScore';
+
+            // Game State
+            let grid = [];
+            let score = 0;
+            let highScore = 0;
+            let nextTileValue = 0;
+            let isGameOver = false;
+            let hasWon = false;
+            let tileIdCounter = 0;
+            let isMoving = false;
+
+            // Sizing variables
+            let paddingSize, gapSize, tileSize;
+
+            // Tile Color Mapping
+            const tileColors = {
+                2: { bg: 'bg-slate-100', text: 'text-slate-900' },
+                4: { bg: 'bg-slate-200', text: 'text-slate-900' },
+                8: { bg: 'bg-orange-400', text: 'text-white' },
+                16: { bg: 'bg-orange-500', text: 'text-white' },
+                32: { bg: 'bg-red-500', text: 'text-white' },
+                64: { bg: 'bg-red-600', text: 'text-white' },
+                128: { bg: 'bg-yellow-400', text: 'text-white' },
+                256: { bg: 'bg-yellow-500', text: 'text-white' },
+                512: { bg: 'bg-green-500', text: 'text-white' },
+                1024: { bg: 'bg-green-600', text: 'text-white' },
+                2048: { bg: 'bg-indigo-500', text: 'text-white' },
+                4096: { bg: 'bg-indigo-700', text: 'text-white' },
+                8192: { bg: 'bg-purple-700', text: 'text-white' },
+            };
+
+            function getTileStyles(value) {
+                return tileColors[value] || { bg: 'bg-gray-900', text: 'text-white' };
+            }
+
+            // --- Game Initialization ---
+            function calculateSizes() {
+                const boardWidth = gridBackground.clientWidth;
+                paddingSize = parseFloat(getComputedStyle(gridBackground).padding);
+                gapSize = parseFloat(getComputedStyle(gridBackground).gap);
+                const totalGap = (GRID_SIZE - 1) * gapSize;
+                tileSize = (boardWidth - 2 * paddingSize - totalGap) / GRID_SIZE;
+            }
+
+            function setupGame() {
+                grid = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(null));
+                score = 0;
+                tileIdCounter = 0;
+                isGameOver = false;
+                hasWon = false;
+                isMoving = false;
+                
+                highScore = localStorage.getItem(HIGH_SCORE_KEY) || 0;
+                highScoreEl.textContent = highScore;
+                
+                gridBackground.innerHTML = '';
+                tileContainer.innerHTML = '';
+                for (let i = 0; i < GRID_SIZE * GRID_SIZE; i++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('w-full', 'h-full', 'bg-slate-800', 'rounded-md');
+                    cell.style.aspectRatio = '1 / 1';
+                    gridBackground.appendChild(cell);
+                }
+
+                calculateSizes();
+                generateNextTileValue();
+                addRandomTile();
+                addRandomTile();
+                updateScores();
+            }
+
+            // --- Board Rendering ---
+            function renderBoard(tilesToRemove = []) {
+                // Remove merged tiles from DOM
+                tilesToRemove.forEach(id => {
+                    const tileEl = document.getElementById(`tile-${id}`);
+                    if (tileEl) tileEl.remove();
+                });
+
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        const tileData = grid[r][c];
+                        if (tileData) {
+                            let tileEl = document.getElementById(`tile-${tileData.id}`);
+                            if (tileEl) { // Tile exists, update it
+                                // Update position
+                                tileEl.style.top = `${paddingSize + r * (tileSize + gapSize)}px`;
+                                tileEl.style.left = `${paddingSize + c * (tileSize + gapSize)}px`;
+
+                                // Update value and style if merged
+                                if (tileData.isMerged) {
+                                    tileEl.textContent = tileData.value;
+                                    const styles = getTileStyles(tileData.value);
+                                    tileEl.className = `tile ${styles.bg} ${styles.text}`;
+                                    tileEl.classList.add('tile-merged');
+                                    tileData.isMerged = false; // Reset flag
+                                    // Remove merged class after animation
+                                    setTimeout(() => tileEl.classList.remove('tile-merged'), 200);
+                                }
+                            } else { // Tile is new, create it
+                                createTileDOM(tileData);
+                            }
+                        }
+                    }
+                }
+            }
+            
+            function createTileDOM(tileData) {
+                const tile = document.createElement('div');
+                const styles = getTileStyles(tileData.value);
+                
+                tile.id = `tile-${tileData.id}`;
+                tile.className = `tile ${styles.bg} ${styles.text} tile-new`;
+                tile.textContent = tileData.value;
+
+                tile.style.width = `${tileSize}px`;
+                tile.style.height = `${tileSize}px`;
+                tile.style.top = `${paddingSize + tileData.row * (tileSize + gapSize)}px`;
+                tile.style.left = `${paddingSize + tileData.col * (tileSize + gapSize)}px`;
+                tile.style.fontSize = tileData.value > 1000 ? '1.75rem' : '2.25rem';
+                
+                tileContainer.appendChild(tile);
+            }
+
+            function updateScores() {
+                scoreEl.textContent = score;
+                if (score > highScore) {
+                    highScore = score;
+                    highScoreEl.textContent = highScore;
+                    localStorage.setItem(HIGH_SCORE_KEY, highScore);
+                }
+            }
+            
+            function updateNextTile() {
+                const styles = getTileStyles(nextTileValue);
+                nextTileContainer.className = `w-12 h-12 mt-1 mx-auto flex items-center justify-center rounded-md text-2xl font-bold ${styles.bg} ${styles.text}`;
+                nextTileContainer.textContent = nextTileValue;
+            }
+
+            // --- Game Logic ---
+            function generateNextTileValue() {
+                nextTileValue = Math.random() < 0.9 ? 2 : 4;
+                updateNextTile();
+            }
+
+            function addRandomTile() {
+                const emptyCells = [];
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        if (grid[r][c] === null) {
+                            emptyCells.push({ r, c });
+                        }
+                    }
+                }
+
+                if (emptyCells.length > 0) {
+                    const { r, c } = emptyCells[Math.floor(Math.random() * emptyCells.length)];
+                    const newTile = {
+                        value: nextTileValue,
+                        id: tileIdCounter++,
+                        row: r,
+                        col: c,
+                        isMerged: false,
+                    };
+                    grid[r][c] = newTile;
+                    createTileDOM(newTile);
+                    generateNextTileValue();
+                }
+            }
+
+            // --- Movement Logic ---
+            function handleMove(direction) {
+                if (isGameOver || isMoving) return;
+
+                isMoving = true;
+                let result;
+                switch (direction) {
+                    case 'ArrowUp': result = moveVertical(false); break;
+                    case 'ArrowDown': result = moveVertical(true); break;
+                    case 'ArrowLeft': result = moveHorizontal(false); break;
+                    case 'ArrowRight': result = moveHorizontal(true); break;
+                    default: isMoving = false; return;
+                }
+
+                if (result.moved) {
+                    renderBoard(result.tilesToRemove);
+                    updateScores();
+                    setTimeout(() => {
+                        addRandomTile();
+                        checkGameStatus();
+                        isMoving = false;
+                    }, 150); // Wait for animations
+                } else {
+                    isMoving = false;
+                }
+            }
+
+            function moveHorizontal(isRight) {
+                let moved = false;
+                let tilesToRemove = [];
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    let row = grid[r].filter(tile => tile !== null);
+                    if (isRight) row.reverse();
+                    
+                    let newRow = [];
+                    for (let i = 0; i < row.length; i++) {
+                        if (i + 1 < row.length && row[i].value === row[i+1].value) {
+                            row[i].value *= 2;
+                            score += row[i].value;
+                            row[i].isMerged = true;
+                            newRow.push(row[i]);
+                            tilesToRemove.push(row[i+1].id);
+                            if (row[i].value === 2048 && !hasWon) winGame();
+                            i++; // Skip next tile
+                        } else {
+                            newRow.push(row[i]);
+                        }
+                    }
+                    if (isRight) newRow.reverse();
+                    
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        const targetCol = isRight ? GRID_SIZE - 1 - c : c;
+                        const tile = isRight ? newRow[newRow.length - 1 - c] : newRow[c];
+                        if (grid[r][targetCol] !== (tile || null)) moved = true;
+                        grid[r][targetCol] = tile || null;
+                        if (tile) {
+                            tile.row = r;
+                            tile.col = targetCol;
+                        }
+                    }
+                }
+                return { moved, tilesToRemove };
+            }
+
+            function moveVertical(isDown) {
+                let moved = false;
+                let tilesToRemove = [];
+                for (let c = 0; c < GRID_SIZE; c++) {
+                    let col = [];
+                    for (let r = 0; r < GRID_SIZE; r++) {
+                        if (grid[r][c]) col.push(grid[r][c]);
+                    }
+                    if (isDown) col.reverse();
+
+                    let newCol = [];
+                     for (let i = 0; i < col.length; i++) {
+                        if (i + 1 < col.length && col[i].value === col[i+1].value) {
+                            col[i].value *= 2;
+                            score += col[i].value;
+                            col[i].isMerged = true;
+                            newCol.push(col[i]);
+                            tilesToRemove.push(col[i+1].id);
+                            if (col[i].value === 2048 && !hasWon) winGame();
+                            i++;
+                        } else {
+                            newCol.push(col[i]);
+                        }
+                    }
+                    if(isDown) newCol.reverse();
+
+                    for (let r = 0; r < GRID_SIZE; r++) {
+                         const targetRow = isDown ? GRID_SIZE - 1 - r : r;
+                         const tile = isDown ? newCol[newCol.length - 1 - r] : newCol[r];
+                         if (grid[targetRow][c] !== (tile || null)) moved = true;
+                         grid[targetRow][c] = tile || null;
+                         if(tile) {
+                             tile.row = targetRow;
+                             tile.col = c;
+                         }
+                    }
+                }
+                return { moved, tilesToRemove };
+            }
+
+            // --- Game Status Check ---
+            function checkGameStatus() {
+                if (!movesAvailable()) {
+                    gameOver();
+                }
+            }
+
+            function movesAvailable() {
+                for (let r = 0; r < GRID_SIZE; r++) {
+                    for (let c = 0; c < GRID_SIZE; c++) {
+                        if (grid[r][c] === null) return true; // Empty cell
+                        const val = grid[r][c].value;
+                        if (c < GRID_SIZE - 1 && grid[r][c+1] && grid[r][c+1].value === val) return true;
+                        if (r < GRID_SIZE - 1 && grid[r+1][c] && grid[r+1][c].value === val) return true;
+                    }
+                }
+                return false;
+            }
+
+            function winGame() {
+                hasWon = true;
+                messageTitle.textContent = "You Win!";
+                messageSubtitle.innerHTML = `You reached the <strong>2048</strong> tile!`;
+                tryAgainButton.textContent = "Keep Playing";
+                messageOverlay.classList.remove('hidden');
+                messageOverlay.classList.add('flex');
+                 
+                const keepPlayingHandler = () => {
+                    messageOverlay.classList.add('hidden');
+                    tryAgainButton.removeEventListener('click', keepPlayingHandler);
+                    tryAgainButton.addEventListener('click', restartGame);
+                    tryAgainButton.textContent = "Try Again";
+                };
+                
+                tryAgainButton.removeEventListener('click', restartGame);
+                tryAgainButton.addEventListener('click', keepPlayingHandler);
+            }
+
+            function gameOver() {
+                isGameOver = true;
+                document.getElementById('final-score').textContent = score;
+                messageTitle.textContent = "Game Over!";
+                messageSubtitle.innerHTML = `You scored <strong>${score}</strong>. Try again!`;
+                messageOverlay.classList.remove('hidden');
+                messageOverlay.classList.add('flex');
+            }
+            
+            function restartGame() {
+                 messageOverlay.classList.add('hidden');
+                 setupGame();
+            }
+
+            // --- Controls ---
+            document.addEventListener('keydown', e => handleMove(e.key));
+            restartButton.addEventListener('click', restartGame);
+            tryAgainButton.addEventListener('click', restartGame);
+            window.addEventListener('resize', () => {
+                calculateSizes();
+                renderBoard();
+            });
+            
+            // --- Touch Controls ---
+            let touchStartX = 0, touchStartY = 0;
+            document.addEventListener('touchstart', e => {
+                touchStartX = e.changedTouches[0].screenX;
+                touchStartY = e.changedTouches[0].screenY;
+            }, { passive: true });
+
+            document.addEventListener('touchend', e => {
+                const touchEndX = e.changedTouches[0].screenX;
+                const touchEndY = e.changedTouches[0].screenY;
+                const deltaX = touchEndX - touchStartX;
+                const deltaY = touchEndY - touchStartY;
+                if (Math.abs(deltaX) > 50 || Math.abs(deltaY) > 50) {
+                    if (Math.abs(deltaX) > Math.abs(deltaY)) {
+                        handleMove(deltaX > 0 ? 'ArrowRight' : 'ArrowLeft');
+                    } else {
+                        handleMove(deltaY > 0 ? 'ArrowDown' : 'ArrowUp');
+                    }
+                }
+            });
+            
+            setupGame();
+        });
+    </script>
+</body>
+</html>
